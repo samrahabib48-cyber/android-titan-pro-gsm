@@ -93,7 +93,7 @@ class TitanLiteHandler(BaseHTTPRequestHandler):
         try:
             if path in ("/", "/index.html"):
                 return self._send_file("index.html")
-            if path in ("/manifest.json", "/sw.js") or path.startswith("/icons/"):
+            if path in ("/manifest.json", "/sw.js", "/webusb_adb.js") or path.startswith("/icons/"):
                 return self._send_file(path)
 
             if path == "/api/status":

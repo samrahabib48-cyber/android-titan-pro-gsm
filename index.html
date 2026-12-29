@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TITAN PRO GSM v6.0 — Multi-Brand Suite</title>
+  <title>TITAN PRO GSM v6.1 — Direct OTG WebUSB</title>
   <meta name="theme-color" content="#06090f">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,6 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <script src="./webusb_adb.js"></script>
   <style>
     /* Multi-Skin Pro Box Theme Tokens */
     body[data-skin="obsidian"] {
@@ -245,7 +246,7 @@
         <div class="min-w-0">
           <div class="flex items-center gap-2 flex-wrap">
             <h1 class="text-sm sm:text-base font-black tracking-wide mono" style="color: var(--text-main);">TITAN PRO <span class="accent-text">GSM</span></h1>
-            <span class="text-[11px] font-bold px-2 py-0.5 rounded-md mono" style="background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">v6.0 MULTI-BRAND</span>
+            <span class="text-[11px] font-bold px-2 py-0.5 rounded-md mono" style="background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">v6.1 OTG DIRECT</span>
           </div>
           <p class="text-xs muted truncate hidden sm:block">منظومة السوفت وير والرموز الهندسية وأوامر البوكسات الاحترافية</p>
         </div>
@@ -269,8 +270,8 @@
           <button onclick="refreshHardwareScan(false)" class="px-1.5 py-0.5 rounded card-interactive text-xs" title="فحص الاتصال بـ TitanPro.exe وأجهزة USB">🔄</button>
         </div>
 
-        <button onclick="connectWebUSB()" class="accent-soft-btn px-2.5 py-1.5 rounded-lg text-xs font-bold hidden sm:flex items-center gap-1" title="ربط عبر WebUSB">
-          <span>🔌</span><span>WebUSB</span>
+        <button id="webusb-otg-btn" onclick="connectWebUSB()" class="accent-soft-btn px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1" title="ربط هاتف أندرويد مباشرة عبر كابل OTG (ADB / Fastboot)">
+          <span>🔌</span><span class="sm:hidden">OTG</span><span class="hidden sm:inline">WebUSB OTG</span>
         </button>
         <button onclick="connectWebSerial()" class="card-interactive px-2.5 py-1.5 rounded-lg text-xs font-bold hidden sm:flex items-center gap-1" title="ربط منفذ COM / AT">
           <span>📡</span><span>COM</span>
@@ -1013,6 +1014,8 @@ let state = {
   selectedDebloat: new Set(['com.miui.analytics', 'com.miui.msa.global', 'com.samsung.android.securitylogagent', 'com.facebook.services']),
   vbmetaBytes: null,
   vbmetaName: '',
+  webusbAdb: null,
+  webusbFb: null,
 };
 
 // =========================================================================
@@ -1207,9 +1210,29 @@ function handleTerminalSubmit(e) {
     sendAT(raw.toUpperCase().startsWith('AT ') ? raw.slice(3).trim().toUpperCase() : raw.toUpperCase());
   } else if (lower.startsWith('go ')) {
     switchTab(lower.slice(3).trim());
+  } else if (lower.startsWith('adb shell ') || lower.startsWith('shell ')) {
+    const shCmd = lower.startsWith('adb shell ') ? raw.slice(10).trim() : raw.slice(6).trim();
+    if (state.webusbAdb && state.webusbAdb.connected) {
+      log(`[OTG SHELL] ${shCmd}`, 'TX');
+      state.webusbAdb.shell(shCmd).then(out => {
+        (out || '(no output)').split(/\r?\n/).slice(0, 120).forEach(ln => { if (ln) log(ln, 'RAW'); });
+        log('[OTG] Done.', 'SUCCESS');
+      }).catch(err => log('[OTG ERROR] ' + err.message, 'ERROR'));
+    } else {
+      log(`No OTG ADB device connected. Click "WebUSB OTG" first or copy: adb shell ${shCmd}`, 'WARN');
+      copyText(`adb shell ${shCmd}`, 'تم نسخ الأمر');
+    }
   } else if (lower.startsWith('adb ') || lower.startsWith('fastboot ')) {
-    log(`Command queued/verified: ${raw}`, 'TX');
-    copyText(raw, 'تم نسخ الأمر للتنفيذ');
+    if (lower.startsWith('fastboot ') && state.webusbFb && state.webusbFb.connected) {
+      const fbArg = raw.slice(9).trim().replace(/^getvar\s+/i, 'getvar:').replace(/^set_active\s+/i, 'set_active:');
+      state.webusbFb.command(fbArg).then(res => {
+        res.info.forEach(i => log('(bootloader) ' + i, 'RAW'));
+        log((res.ok ? 'OKAY ' : 'FAIL ') + res.msg, res.ok ? 'SUCCESS' : 'ERROR');
+      }).catch(err => log('[OTG FASTBOOT ERROR] ' + err.message, 'ERROR'));
+    } else {
+      log(`Command queued/verified: ${raw}`, 'TX');
+      copyText(raw, 'تم نسخ الأمر للتنفيذ');
+    }
   } else {
     log(`Unknown internal command. Opening global search for "${raw}"...`, 'WARN');
     openPalette(raw);
@@ -1220,6 +1243,10 @@ function handleTerminalSubmit(e) {
 // HARDWARE BRIDGE (100% COMPATIBLE WITH TitanPro.exe + SAFE FALLBACK)
 // =========================================================================
 async function refreshHardwareScan(silent = false) {
+  if ((state.webusbAdb && state.webusbAdb.connected) || (state.webusbFb && state.webusbFb.connected)) {
+    if (!silent) log('[OTG] Direct WebUSB device is currently connected.', 'SUCCESS');
+    return;
+  }
   const dot = document.getElementById('hw-status-dot');
   const txt = document.getElementById('hw-status-text');
   const sel = document.getElementById('active-device-select');
@@ -1277,8 +1304,68 @@ function getSelectedDevice() {
   return { type: val.slice(0, idx), serial: val.slice(idx + 1) };
 }
 
+function setOtgBadge(label, colorVar, badgeText, badgeClass) {
+  const dot = document.getElementById('hw-status-dot');
+  const txt = document.getElementById('hw-status-text');
+  const badge = document.getElementById('term-mode-badge');
+  const sel = document.getElementById('active-device-select');
+  if (dot) dot.style.background = `var(${colorVar})`;
+  if (txt) { txt.style.color = `var(${colorVar})`; txt.textContent = label; }
+  if (badge) { badge.className = `text-[11px] mono px-1.5 py-0.5 rounded ${badgeClass}`; badge.textContent = badgeText; }
+  if (sel && label.startsWith('OTG ')) {
+    sel.innerHTML = `<option value="WEBUSB:${esc(label)}">${esc(label)}</option>`;
+  }
+}
+
+async function runOtgShell(cmd, formatter) {
+  if (!state.webusbAdb || !state.webusbAdb.connected) return false;
+  try {
+    const out = await state.webusbAdb.shell(cmd);
+    if (formatter) formatter(out || '');
+    else (out || 'Done').split(/\r?\n/).slice(0, 80).forEach(l => { if (l.trim()) log(l, 'RAW'); });
+    log(`[OTG OK] Executed directly via WebUSB cable.`, 'SUCCESS');
+    return true;
+  } catch (e) {
+    log(`[OTG ERROR] ${e.message}`, 'ERROR');
+    return true;
+  }
+}
+
 async function callApiOrDemo(url, realCmd, demoLines, onSuccess) {
   log(`--> ${realCmd}`, 'CMD');
+  // 1) Prefer Direct WebUSB OTG ADB connection if active!
+  if (state.webusbAdb && state.webusbAdb.connected) {
+    if (realCmd.startsWith('adb shell ')) {
+      const sh = realCmd.slice(10).trim();
+      await runOtgShell(sh, (out) => {
+        if (!out.trim()) { log('(Command completed with empty output)', 'INFO'); return; }
+        out.split(/\r?\n/).slice(0, 80).forEach(line => { if (line.trim()) log(line, 'RAW'); });
+      });
+      return;
+    }
+    if (realCmd === 'adb reboot' || realCmd.startsWith('adb reboot ')) {
+      const mode = realCmd.replace('adb reboot', '').trim() || 'system';
+      await state.webusbAdb.reboot(mode);
+      log(`[OTG REBOOT] Sent reboot:${mode} directly over OTG cable!`, 'SUCCESS');
+      return;
+    }
+  }
+  // 2) Prefer Direct WebUSB Fastboot if active!
+  if (state.webusbFb && state.webusbFb.connected && realCmd.startsWith('fastboot ')) {
+    try {
+      const fbCmd = realCmd.slice(9).trim()
+        .replace(/^getvar\s+/i, 'getvar:')
+        .replace(/^set_active\s+/i, 'set_active:')
+        .replace(/^reboot\s+fastboot$/i, 'reboot-fastboot');
+      const res = await state.webusbFb.command(fbCmd);
+      res.info.forEach(i => log('(bootloader) ' + i, 'RAW'));
+      log((res.ok ? 'OKAY ' : 'FAIL ') + res.msg, res.ok ? 'SUCCESS' : 'ERROR');
+    } catch (e) {
+      log(`[OTG FASTBOOT ERROR] ${e.message}`, 'ERROR');
+    }
+    return;
+  }
+  // 3) Fallback to local Termux / TitanPro.exe API bridge
   if (state.liveApiOnline) {
     try {
       const res = await fetch(url).then(r => r.json());
@@ -1298,23 +1385,88 @@ async function callApiOrDemo(url, realCmd, demoLines, onSuccess) {
 }
 
 async function connectWebUSB() {
-  log('Requesting browser WebUSB device access...', 'CMD');
+  log('Requesting direct WebUSB OTG device access...', 'CMD');
   if (!navigator.usb) {
     log('WebUSB requires Chrome/Edge over HTTPS or localhost.', 'WARN');
     toast('يتطلب WebUSB متصفح Chrome أو Edge', '⚠️');
     return;
   }
+  if (!globalThis.TitanWebUSB) {
+    log('webusb_adb.js engine failed to load.', 'ERROR');
+    return;
+  }
   try {
-    const dev = await navigator.usb.requestDevice({ filters: [] });
+    // Disconnect previous session if any
+    if (state.webusbAdb) { await state.webusbAdb.disconnect().catch(() => {}); state.webusbAdb = null; }
+    if (state.webusbFb) { await state.webusbFb.disconnect().catch(() => {}); state.webusbFb = null; }
+
+    let dev;
+    try {
+      dev = await navigator.usb.requestDevice({
+        filters: [
+          { classCode: 0xff, subclassCode: 0x42, protocolCode: 0x01 }, // ADB
+          { classCode: 0xff, subclassCode: 0x42, protocolCode: 0x03 }, // Fastboot
+        ]
+      });
+    } catch (e) {
+      // Fallback if user cancelled or device needs unfiltered picker
+      if (e.name === 'NotFoundError') throw e;
+      dev = await navigator.usb.requestDevice({ filters: [] });
+    }
+
     const vid = dev.vendorId.toString(16).toUpperCase().padStart(4, '0');
     const pid = dev.productId.toString(16).toUpperCase().padStart(4, '0');
+    const name = dev.productName || `USB ${vid}:${pid}`;
+    log(`WebUSB Selected: ${name} | HWID: ${vid}:${pid}`, 'INFO');
+
+    const adbInfo = TitanWebUSB.findUsbInterface(dev, TitanWebUSB.ADB_PROTO);
+    const fbInfo = TitanWebUSB.findUsbInterface(dev, TitanWebUSB.FASTBOOT_PROTO);
+
+    if (adbInfo) {
+      log(`ADB Bulk Interface detected (#${adbInfo.interfaceNumber}) — starting RSA-2048 handshake...`, 'CMD');
+      toast('راقب شاشة الهاتف واضغط Allow عند ظهور الرسالة', '📱');
+      const client = new TitanWebUSB.WebUsbAdbClient(dev, adbInfo, log);
+      const banner = await client.connect();
+      state.webusbAdb = client;
+      const modelMatch = (banner.match(/ro\.product\.model=([^;]+)/) || [])[1] || name;
+      setOtgBadge(`OTG ADB: ${modelMatch}`, '--ok', 'OTG LIVE', 'badge-safe');
+      toast(`تم الاتصال المباشر بـ ${modelMatch} عبر OTG!`, '⚡');
+      log('🎉 الآن كل أزرار ADB (قراءة البيانات، البطارية، الروت، إعادة التشغيل، التعريب، وطرفية shell) تعمل مباشرة عبر الكابل!', 'SUCCESS');
+      return;
+    }
+
+    if (fbInfo) {
+      const fbClient = new TitanWebUSB.WebUsbFastbootClient(dev, fbInfo, log);
+      await fbClient.connect();
+      state.webusbFb = fbClient;
+      setOtgBadge(`OTG FB: ${name}`, '--info', 'OTG FB', 'badge-info');
+      toast(`تم الاتصال بوضع Fastboot عبر OTG!`, '🚀');
+      return;
+    }
+
     const match = VID_PID_CATALOG.find(v => v.hwid === `${vid}:${pid}`);
-    log(`WebUSB Paired: ${dev.productName || 'USB Device'} | HWID: ${vid}:${pid}`, 'SUCCESS');
-    if (match) log(`Recognized: ${match.vendor} — ${match.name} [${match.mode}]`, 'SUCCESS');
-    toast(`تم ربط ${vid}:${pid}`, '🔌');
+    log(`Connected USB device (${vid}:${pid}) has NO active ADB/Fastboot interface.`, 'WARN');
+    if (match) log(`Detected Mode: ${match.vendor} — ${match.name} [${match.mode}]. ${match.fix}`, 'INFO');
+    else log('تأكد من تفعيل تصحيح أخطاء USB (USB Debugging) وتغيير وضع USB إلى نقل الملفات (File Transfer/MTP).', 'WARN');
+    toast(`الجهاز متصل (${vid}:${pid}) لكن ADB غير مفعّل`, '⚠️');
   } catch (e) {
-    log('WebUSB cancelled: ' + e.message, 'WARN');
+    log('WebUSB OTG: ' + e.message, 'WARN');
   }
+}
+
+if (navigator.usb && navigator.usb.addEventListener) {
+  navigator.usb.addEventListener('disconnect', (ev) => {
+    if (state.webusbAdb && state.webusbAdb.device === ev.device) {
+      state.webusbAdb = null;
+      log('[OTG] ADB device disconnected.', 'WARN');
+      setOtgBadge('OTG DISCONNECTED', '--warn', 'SAFE', 'badge-caution');
+    }
+    if (state.webusbFb && state.webusbFb.device === ev.device) {
+      state.webusbFb = null;
+      log('[OTG] Fastboot device disconnected.', 'WARN');
+      setOtgBadge('OTG DISCONNECTED', '--warn', 'SAFE', 'badge-caution');
+    }
+  });
 }
 
 async function connectWebSerial() {
