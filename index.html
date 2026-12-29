@@ -3,7 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TITAN PRO GSM v4.0 — Famous Box Edition</title>
+  <title>TITAN PRO GSM v6.0 — Multi-Brand Suite</title>
+  <meta name="theme-color" content="#06090f">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="TitanPro GSM">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     /* Multi-Skin Pro Box Theme Tokens */
@@ -275,6 +283,11 @@
           <button onclick="setSkin('amber')" class="w-4 h-4 rounded-full border border-white/20" style="background:#f59e0b;" aria-label="Amber Industrial"></button>
           <button onclick="setSkin('sapphire')" class="w-4 h-4 rounded-full border border-white/20" style="background:#60a5fa;" aria-label="Sapphire Pro"></button>
         </div>
+
+        <!-- PWA Install Button (shown when browser supports install) -->
+        <button id="pwa-install-btn" onclick="triggerPwaInstall()" class="hidden accent-btn px-2.5 py-1.5 rounded-lg text-xs items-center gap-1" title="تثبيت TitanPro GSM كتطبيق على أندرويد">
+          <span>📲</span><span>تثبيت</span>
+        </button>
 
         <!-- Mobile Terminal Toggle -->
         <button onclick="toggleMobileTerminal()" class="accent-btn px-2.5 py-1.5 rounded-lg text-xs lg:hidden">
@@ -4259,6 +4272,51 @@ window.addEventListener('DOMContentLoaded', () => {
 
   refreshHardwareScan(true);
 });
+
+// =========================================================================
+// PWA: OFFLINE SERVICE WORKER & ANDROID INSTALL PROMPT
+// =========================================================================
+let deferredInstallPrompt = null;
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  const btn = document.getElementById('pwa-install-btn');
+  if (btn) {
+    btn.classList.remove('hidden');
+    btn.classList.add('flex');
+  }
+});
+
+async function triggerPwaInstall() {
+  if (!deferredInstallPrompt) {
+    toast('من قائمة Chrome اضغط: تثبيت التطبيق / إضافة إلى الشاشة الرئيسية', '📲');
+    return;
+  }
+  deferredInstallPrompt.prompt();
+  const res = await deferredInstallPrompt.userChoice;
+  if (res && res.outcome === 'accepted') {
+    toast('تم تثبيت TitanPro GSM على جهازك بنجاح!', '✓');
+    log('[PWA] App installed to home screen.', 'SUCCESS');
+  }
+  deferredInstallPrompt = null;
+  const btn = document.getElementById('pwa-install-btn');
+  if (btn) btn.classList.add('hidden');
+}
+
+window.addEventListener('appinstalled', () => {
+  const btn = document.getElementById('pwa-install-btn');
+  if (btn) btn.classList.add('hidden');
+  log('[PWA] TitanPro GSM running in standalone Android app mode.', 'SUCCESS');
+});
+
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js')
+      .then(() => log('[PWA] Offline Service Worker active — ready without internet.', 'SUCCESS'))
+      .catch((err) => log('[PWA] Service Worker registration skipped: ' + err.message, 'WARN'));
+  });
+}
 </script>
 </body>
 </html>

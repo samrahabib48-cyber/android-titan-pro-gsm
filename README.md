@@ -60,6 +60,21 @@ python3 main.py --server --port 8000
 python3 cli.py
 ```
 
+### 5. التثبيت كتطبيق أندرويد (Offline PWA)
+افتح رابط GitHub Pages في Chrome على هاتفك الأندرويد:
+```text
+https://samrahabib48-cyber.github.io/android-titan-pro-gsm/
+```
+ثم اضغط زر **«📲 تثبيت»** أعلى الشاشة (أو من قائمة Chrome: **Add to Home screen / تثبيت التطبيق**) — يعمل بالكامل **Offline** بعد أول تحميل بفضل `sw.js` و`manifest.json`.
+
+### 6. التشغيل عبر Termux على أندرويد
+```bash
+git clone https://github.com/samrahabib48-cyber/android-titan-pro-gsm.git
+cd android-titan-pro-gsm
+chmod +x termux_setup.sh && ./termux_setup.sh
+```
+ثم افتح `http://127.0.0.1:8000` في متصفح الهاتف.
+
 ---
 
 ## 🗂️ هيكلية المستودع
